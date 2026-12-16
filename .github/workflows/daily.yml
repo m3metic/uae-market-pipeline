@@ -5,6 +5,10 @@
 # (16:30 UAE), Monday to Friday. GitHub may start scheduled runs a little late.
 # If the quality checks fail, the run fails, nothing is published, and GitHub
 # emails the repository owner.
+#
+# If the repository variables AWS_ROLE_ARN, AWS_REGION and S3_BUCKET are set, the same
+# files are then copied to a private S3 bucket (see infra/README.md). GitHub signs in to
+# AWS with a short-lived token, so no AWS keys are stored here.
 
 name: Daily data update
 
@@ -15,6 +19,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write     # lets the job request the short-lived AWS sign-in token
 
 concurrency:
   group: daily-data
@@ -32,7 +37,7 @@ jobs:
           cache: pip
 
       - name: Install
-        run: pip install -e .
+        run: pip install -e ".[s3]"
 
       - name: Restore previously published data
         run: |
@@ -60,3 +65,16 @@ jobs:
           git add data
           git commit -q -m "Data as of $(python -c 'import json;print(json.load(open("data/quality_report.json"))["stats"]["latest_date"])')"
           git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" data
+
+      - name: Sign in to AWS
+        if: vars.AWS_ROLE_ARN != ''
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Copy to S3
+        if: vars.AWS_ROLE_ARN != ''
+        env:
+          S3_BUCKET: ${{ vars.S3_BUCKET }}
+        run: python -m uaemkt upload
