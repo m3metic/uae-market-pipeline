@@ -1,6 +1,7 @@
 """Command line entry point.
 
 python -m uaemkt run             fetch new prices, check them, compute metrics, save
+python -m uaemkt upload          copy the saved outputs to an S3 bucket
 python -m uaemkt check-tickers   confirm every symbol in the config returns data
 python -m uaemkt demo            build the outputs from synthetic data (no internet needed)
 python -m uaemkt find "Aldar"    search Yahoo Finance for a company's symbol
@@ -10,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -60,6 +62,23 @@ def cmd_run(args) -> int:
         return 1
     save_outputs(prices, cfg, report)
     print(f"Saved {len(prices)} rows to {PRICES_PATH.relative_to(DATA_DIR.parent)}")
+    return 0
+
+
+def cmd_upload(args) -> int:
+    from .storage import UploadRefused, upload_outputs
+
+    if not args.bucket:
+        print("No bucket given: set S3_BUCKET or pass --bucket")
+        return 1
+    try:
+        keys = upload_outputs(DATA_DIR, args.bucket, args.prefix)
+    except UploadRefused as exc:
+        print(f"Nothing uploaded: {exc}")
+        return 1
+    print(f"Uploaded {len(keys)} files to the S3 bucket:")
+    for key in keys:
+        print(f"  {key}")
     return 0
 
 
@@ -119,6 +138,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="uaemkt")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("run", help="Fetch, check, transform and save")
+    p_up = sub.add_parser("upload", help="Copy the saved outputs to an S3 bucket")
+    p_up.add_argument("--bucket", default=os.environ.get("S3_BUCKET"), help="Default: $S3_BUCKET")
+    p_up.add_argument("--prefix", default="uae-market", help="Folder in the bucket")
     p_check = sub.add_parser("check-tickers", help="Check symbols return data (default: the config)")
     p_check.add_argument("symbols", nargs="*")
     sub.add_parser("demo", help="Build outputs from synthetic data")
@@ -127,6 +149,7 @@ def main() -> None:
     args = parser.parse_args()
     handler = {
         "run": cmd_run,
+        "upload": cmd_upload,
         "check-tickers": cmd_check_tickers,
         "demo": cmd_demo,
         "find": cmd_find,
